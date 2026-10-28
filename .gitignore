@@ -13,5 +13,6 @@ cpp/.build/
 gui/build/
 gui/bin/
 guibuild/
+demo/
 aqtinstall.log
 dist/
