@@ -74,6 +74,16 @@ struct VideoBatchOutcome {
 
 Q_DECLARE_METATYPE(VideoBatchOutcome)
 
+struct VideoBatchOptions {
+    double frameThreshold = vividmatch::kDefaultFrameThreshold;
+    double signatureThreshold = vividmatch::kDefaultSignatureThreshold;
+    unsigned workers = vividmatch::kDefaultBatchWorkers;
+    double samplesPerSecond = vividmatch::kDefaultSamplesPerSecond;
+    bool audioEnabled = true;
+    bool lowPriority = false;
+    int method = 0; // 0 standard, 1 fast, 2 custom (persisted UI choice)
+};
+
 // Fingerprints and groups a folder of clips off the UI thread. Each clip is
 // decoded once; the comparing stage is a small fraction of the time.
 class VideoBatchWorker : public QObject
@@ -84,6 +94,8 @@ public:
     // `paths` and the rules are snapshots: the worker runs on its own thread and
     // must not read page state.
     VideoBatchWorker(QStringList paths, QVector<KeepRule> rules, bool keepAll);
+    VideoBatchWorker(QStringList paths, QVector<KeepRule> rules, bool keepAll,
+                     const VideoBatchOptions& options);
 
 public slots:
     void run();
@@ -100,6 +112,7 @@ private:
     QStringList m_paths;
     QVector<KeepRule> m_rules;
     bool m_keepAll = false;
+    VideoBatchOptions m_options;
 };
 
 class VideoBatchPage : public QWidget
@@ -131,9 +144,10 @@ private slots:
     void clearList();
     void invertChecked();
     void removeChecked();
-    void deleteCheckedFiles();
+    void deleteUncheckedFiles();
     void selectAllChecked();
     void startCompare();
+    void editCompareOptions();
     void onWorkerProgress(int done, int total, const QString& stage);
     void onWorkerLog(int level, const QString& message);
     void onCompareFinished(VideoBatchOutcome outcome);
@@ -214,6 +228,7 @@ private:
     void applyPolicyToChecks();
     QVector<QTreeWidgetItem*> allRowItems() const;
     QVector<QTreeWidgetItem*> checkedItems() const;
+    QVector<QTreeWidgetItem*> uncheckedItems() const;
     QVector<QTreeWidgetItem*> selectedRowItems() const;
     QVector<QTreeWidgetItem*> contextTargetItems(QTreeWidgetItem* clicked) const;
     void removeItems(const QVector<QTreeWidgetItem*>& items);
@@ -231,10 +246,13 @@ private:
     void setBusy(bool busy);
     void editKeepPolicy();
     void updatePolicyButton();
+    void loadCompareOptions();
+    void saveCompareOptions();
     qint64 ruleValue(const RowData& row, KeepCriterion criterion) const;
 
     QTreeWidget* m_tree;
     QPushButton* m_policyButton;
+    QPushButton* m_advancedButton;
     QLineEdit* m_search;
     QSpinBox* m_capturePosition;
     QProgressBar* m_progress;
@@ -263,8 +281,11 @@ private:
     QPushButton* m_regrabButton;
 
     QHash<int, RowData> m_records;
+    QSet<QString> m_uncheckedMemory;
     QVector<KeepRule> m_keepRules;
     bool m_keepAll = false;
+    VideoBatchOptions m_compareOptions;
+    bool m_minimizeToTray = false;
     QStringList m_listedPaths;  // clips already shown in the tree
     int m_nextRecordId;
     int m_lastClipCount;

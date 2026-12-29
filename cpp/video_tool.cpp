@@ -292,6 +292,14 @@ int run(const std::vector<std::string>& rawArgs) {
     return 2;
 }
 
+void useTemporaryDirectoryNextToExecutable(const std::filesystem::path& argv0) {
+    std::error_code ec;
+    const std::filesystem::path directory =
+        std::filesystem::absolute(argv0, ec).parent_path() / "temp";
+    std::filesystem::create_directories(directory, ec);
+    vividmatch::setTemporaryDirectory(pathToUtf8(directory));
+}
+
 }  // namespace
 
 #ifdef _WIN32
@@ -301,6 +309,9 @@ int run(const std::vector<std::string>& rawArgs) {
 // ffmpeg) expects.
 int wmain(int argc, wchar_t** argv) {
     try {
+        if (argc > 0) {
+            useTemporaryDirectoryNextToExecutable(std::filesystem::path(argv[0]));
+        }
         std::vector<std::string> args;
         args.reserve(static_cast<std::size_t>(argc));
         for (int i = 1; i < argc; ++i) {
@@ -315,6 +326,9 @@ int wmain(int argc, wchar_t** argv) {
 #else
 int main(int argc, char** argv) {
     try {
+        if (argc > 0) {
+            useTemporaryDirectoryNextToExecutable(std::filesystem::path(argv[0]));
+        }
         return run(std::vector<std::string>(argv + 1, argv + argc));
     } catch (const std::exception& error) {
         std::cerr << "error: " << error.what() << '\n';

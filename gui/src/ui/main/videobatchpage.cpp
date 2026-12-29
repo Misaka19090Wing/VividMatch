@@ -1,8 +1,12 @@
 #include "videobatchpage.h"
 
+#include "applog.h"
 #include "comparisonlog.h"
+#include "comparisonnotifier.h"
 #include "formatutils.h"
 #include "keeppolicydialog.h"
+#include "pathmemory.h"
+#include "videobatchsettingsdialog.h"
 
 #include <QAction>
 #include <QApplication>
@@ -490,9 +494,16 @@ int rankVideoGroup(const QVector<KeepRule>& rules, bool keepAll,
 // --- worker ----------------------------------------------------------------
 
 VideoBatchWorker::VideoBatchWorker(QStringList paths, QVector<KeepRule> rules, bool keepAll)
+    : VideoBatchWorker(std::move(paths), std::move(rules), keepAll, VideoBatchOptions())
+{
+}
+
+VideoBatchWorker::VideoBatchWorker(QStringList paths, QVector<KeepRule> rules, bool keepAll,
+                                   const VideoBatchOptions& options)
     : m_paths(std::move(paths))
     , m_rules(std::move(rules))
     , m_keepAll(keepAll)
+    , m_options(options)
 {
 }
 
@@ -501,6 +512,10 @@ void VideoBatchWorker::run()
     auto log = [this](ComparisonLogLevel level, const QString& message) {
         emit logMessage(static_cast<int>(level), message);
     };
+
+    if (m_options.lowPriority) {
+        QThread::currentThread()->setPriority(QThread::LowestPriority);
+    }
 
     try {
         std::vector<std::string> paths;
@@ -513,9 +528,17 @@ void VideoBatchWorker::run()
             VideoBatchPage::tr("Starting batch video comparison: %1 clips, frame "
                                "threshold %2, signature threshold %3, %4 worker threads")
                 .arg(static_cast<int>(m_paths.size()))
-                .arg(vividmatch::kDefaultFrameThreshold, 0, 'f', 2)
-                .arg(vividmatch::kDefaultSignatureThreshold, 0, 'f', 2)
-                .arg(vividmatch::kDefaultBatchWorkers));
+                .arg(m_options.frameThreshold, 0, 'f', 2)
+                .arg(m_options.signatureThreshold, 0, 'f', 2)
+                .arg(m_options.workers));
+        log(ComparisonLogLevel::Info,
+            VideoBatchPage::tr("Video sampling: %1 frames/s, audio comparison %2")
+                .arg(m_options.samplesPerSecond, 0, 'f', 2)
+                .arg(m_options.audioEnabled ? VideoBatchPage::tr("on")
+                                            : VideoBatchPage::tr("off")));
+        if (m_options.lowPriority) {
+            log(ComparisonLogLevel::Info, VideoBatchPage::tr("Low-priority mode enabled"));
+        }
 
         // The rules are carried by value, so ranking a group here touches no
         // page state from this thread.
@@ -528,8 +551,8 @@ void VideoBatchWorker::run()
             };
 
         const vividmatch::VideoBatchResult result = vividmatch::compareVideoBatch(
-            paths, vividmatch::kDefaultFrameThreshold, vividmatch::kDefaultSignatureThreshold,
-            vividmatch::kDefaultBatchWorkers, ranking,
+            paths, m_options.frameThreshold, m_options.signatureThreshold,
+            m_options.workers, ranking,
             [this, &log](int done, int total, const std::string& stage) {
                 const QString label = stage == "extracting" ? VideoBatchPage::tr("Reading clips")
                                       : stage == "audio"    ? VideoBatchPage::tr("Comparing audio")
@@ -537,7 +560,8 @@ void VideoBatchWorker::run()
                 emit progress(done, total, label);
                 log(ComparisonLogLevel::Detail,
                     VideoBatchPage::tr("%1: %2/%3").arg(label).arg(done).arg(total));
-            });
+            },
+            m_options.samplesPerSecond, m_options.audioEnabled, m_options.lowPriority);
 
         VideoBatchOutcome outcome;
         outcome.clipCount = static_cast<int>(result.items.size());
@@ -553,7 +577,7 @@ void VideoBatchWorker::run()
                                "(threshold %3)")
                 .arg(result.pairCandidates)
                 .arg(outcome.pairsPossible)
-                .arg(vividmatch::kDefaultSignatureThreshold, 0, 'f', 2));
+                .arg(m_options.signatureThreshold, 0, 'f', 2));
         log(ComparisonLogLevel::Info,
             VideoBatchPage::tr("Fingerprint extraction finished in %1; comparison took %2")
                 .arg(formatutils::durationValue(static_cast<qint64>(result.extractMs)))
@@ -561,7 +585,7 @@ void VideoBatchWorker::run()
         log(ComparisonLogLevel::Detail,
             VideoBatchPage::tr("Extraction runs on %1 worker threads, so per-clip times "
                                "overlap.")
-                .arg(vividmatch::kDefaultBatchWorkers));
+                .arg(m_options.workers));
 
         // Per clip: what was read, how long it took, and how many pairs the
         // signature prefilter discarded because of it.
@@ -753,6 +777,7 @@ VideoBatchPage::VideoBatchPage(QWidget* parent)
     : QWidget(parent)
     , m_tree(new QTreeWidget(this))
     , m_policyButton(nullptr)
+    , m_advancedButton(nullptr)
     , m_search(new QLineEdit(this))
     , m_progress(new QProgressBar(this))
     , m_compareButton(nullptr)
@@ -824,7 +849,7 @@ VideoBatchPage::VideoBatchPage(QWidget* parent)
     connect(m_selectAllButton, &QPushButton::released, this, &VideoBatchPage::selectAllChecked);
     connect(m_invertButton, &QPushButton::released, this, &VideoBatchPage::invertChecked);
     connect(m_removeButton, &QPushButton::released, this, &VideoBatchPage::removeChecked);
-    connect(m_deleteButton, &QPushButton::released, this, &VideoBatchPage::deleteCheckedFiles);
+    connect(m_deleteButton, &QPushButton::released, this, &VideoBatchPage::deleteUncheckedFiles);
     connect(m_clearButton, &QPushButton::released, this, &VideoBatchPage::clearList);
     connect(m_compareButton, &QPushButton::released, this, &VideoBatchPage::startCompare);
 
@@ -847,6 +872,11 @@ VideoBatchPage::VideoBatchPage(QWidget* parent)
     connect(m_policyButton, &QPushButton::released, this,
             &VideoBatchPage::editKeepPolicy);
     controls->addWidget(m_policyButton);
+    m_advancedButton = new QPushButton(this);
+    m_advancedButton->setObjectName(QStringLiteral("secondaryButton"));
+    connect(m_advancedButton, &QPushButton::released, this,
+            &VideoBatchPage::editCompareOptions);
+    controls->addWidget(m_advancedButton);
     root->addLayout(controls);
 
     QSettings settings;
@@ -854,7 +884,12 @@ VideoBatchPage::VideoBatchPage(QWidget* parent)
                                       .toStringList(),
                                   false);
     m_keepAll = settings.value(QStringLiteral("batchVideo/keepAll"), false).toBool();
+    for (const QString& path :
+         settings.value(QStringLiteral("batchVideo/uncheckedPaths")).toStringList()) {
+        m_uncheckedMemory.insert(path.toLower());
+    }
     updatePolicyButton();
+    loadCompareOptions();
 
     QHBoxLayout* searchRow = new QHBoxLayout;
     m_searchLabel = new QLabel(this);
@@ -967,11 +1002,12 @@ void VideoBatchPage::retranslate()
     m_selectAllButton->setText(tr("Select all"));
     m_invertButton->setText(tr("Invert"));
     m_removeButton->setText(tr("Remove checked"));
-    m_deleteButton->setText(tr("Move to Recycle Bin"));
+    m_deleteButton->setText(tr("Move unchecked to Recycle Bin"));
     m_clearButton->setText(tr("Clear list"));
     m_compareButton->setText(tr("Start comparison"));
     m_policyLabel->setText(tr("Keep policy"));
     m_policyButton->setText(tr("Edit priorities..."));
+    m_advancedButton->setText(tr("Advanced..."));
     updatePolicyButton();
     m_searchLabel->setText(tr("Locate"));
     m_search->setPlaceholderText(tr("Ctrl+F to search name or path"));
@@ -1016,10 +1052,14 @@ void VideoBatchPage::retranslate()
 
 void VideoBatchPage::chooseFolder()
 {
-    const QString folder = QFileDialog::getExistingDirectory(this, tr("Choose a video folder"));
+    const QString folder = QFileDialog::getExistingDirectory(
+        this, tr("Choose a video folder"),
+        pathmemory::startFolder(QStringLiteral("batchVideoFolder"),
+                                pathmemory::videosDirectory()));
     if (folder.isEmpty()) {
         return;
     }
+    pathmemory::remember(QStringLiteral("batchVideoFolder"), folder);
     QStringList paths;
     QDirIterator iterator(folder, videoWildcards(), QDir::Files,
                           QDirIterator::Subdirectories);
@@ -1032,8 +1072,13 @@ void VideoBatchPage::chooseFolder()
 void VideoBatchPage::chooseVideos()
 {
     const QStringList paths = QFileDialog::getOpenFileNames(
-        this, tr("Choose videos"), QString(),
+        this, tr("Choose videos"),
+        pathmemory::startFile(QStringLiteral("batchVideoFiles"),
+                              pathmemory::videosDirectory()),
         tr("Videos (*.mp4 *.mov *.mkv *.avi *.webm *.m4v);;All files (*)"));
+    if (!paths.isEmpty()) {
+        pathmemory::remember(QStringLiteral("batchVideoFiles"), paths.first());
+    }
     addPaths(paths);
 }
 
@@ -1187,6 +1232,9 @@ void VideoBatchPage::addPaths(const QStringList& paths)
     }
 
     if (added > 0) {
+        applog::info(QStringLiteral("Batch video: added %1 clips, %2 in list")
+                         .arg(added)
+                         .arg(m_records.size()));
         // Show the new clips immediately. Waiting for a comparison to display
         // them leaves the list looking as if the add did nothing.
         rebuildPendingTree();
@@ -1295,7 +1343,10 @@ void VideoBatchPage::rebuildPendingTree()
             continue;
         }
         group->addChild(item);
-        item->setCheckState(CheckColumn, firstView ? Qt::Checked : Qt::Unchecked);
+        const bool rememberedUnchecked =
+            m_uncheckedMemory.contains(m_records.value(id).path.toLower());
+        item->setCheckState(CheckColumn,
+                            firstView && !rememberedUnchecked ? Qt::Checked : Qt::Unchecked);
         if (first == nullptr) {
             first = item;
         }
@@ -1511,6 +1562,97 @@ qint64 VideoBatchPage::ruleValue(const RowData& row, KeepCriterion criterion) co
     return 0;
 }
 
+void VideoBatchPage::editCompareOptions()
+{
+    VideoBatchSettingsDialog dialog(m_compareOptions, m_minimizeToTray, this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    m_compareOptions = dialog.options();
+    m_minimizeToTray = dialog.minimizeToTray();
+    saveCompareOptions();
+    applog::info(QStringLiteral("Batch video options changed: method=%1 frame=%2 "
+                                "signature=%3 workers=%4 samplesPerSecond=%5 audio=%6 "
+                                "lowPriority=%7 minimizeToTray=%8")
+                     .arg(m_compareOptions.method)
+                     .arg(m_compareOptions.frameThreshold)
+                     .arg(m_compareOptions.signatureThreshold)
+                     .arg(m_compareOptions.workers)
+                     .arg(m_compareOptions.samplesPerSecond)
+                     .arg(m_compareOptions.audioEnabled)
+                     .arg(m_compareOptions.lowPriority)
+                     .arg(m_minimizeToTray));
+}
+
+void VideoBatchPage::loadCompareOptions()
+{
+    QSettings settings;
+    m_compareOptions.method =
+        qBound(0, settings.value(QStringLiteral("batchVideo/method"), 0).toInt(), 2);
+    m_compareOptions.frameThreshold =
+        qBound(0.50,
+               settings.value(QStringLiteral("batchVideo/frameThreshold"),
+                              vividmatch::kDefaultFrameThreshold)
+                   .toDouble(),
+               0.99);
+    m_compareOptions.signatureThreshold =
+        qBound(0.50,
+               settings.value(QStringLiteral("batchVideo/signatureThreshold"),
+                              vividmatch::kDefaultSignatureThreshold)
+                   .toDouble(),
+               0.99);
+    m_compareOptions.workers =
+        static_cast<unsigned>(qBound(
+            1, settings.value(QStringLiteral("batchVideo/workers"),
+                              static_cast<int>(vividmatch::kDefaultBatchWorkers))
+                   .toInt(),
+            16));
+    m_compareOptions.samplesPerSecond =
+        qBound(0.25,
+               settings.value(QStringLiteral("batchVideo/samplesPerSecond"),
+                              vividmatch::kDefaultSamplesPerSecond)
+                   .toDouble(),
+               2.0);
+    m_compareOptions.audioEnabled =
+        settings.value(QStringLiteral("batchVideo/audioEnabled"), true).toBool();
+    m_compareOptions.lowPriority =
+        settings.value(QStringLiteral("batchVideo/lowPriority"), false).toBool();
+    m_minimizeToTray =
+        settings.value(QStringLiteral("batchVideo/minimizeToTray"), false).toBool();
+
+    if (m_compareOptions.method == 0) {
+        m_compareOptions.frameThreshold = vividmatch::kDefaultFrameThreshold;
+        m_compareOptions.signatureThreshold = vividmatch::kDefaultSignatureThreshold;
+        m_compareOptions.workers = vividmatch::kDefaultBatchWorkers;
+        m_compareOptions.samplesPerSecond = vividmatch::kDefaultSamplesPerSecond;
+        m_compareOptions.audioEnabled = true;
+    } else if (m_compareOptions.method == 1) {
+        m_compareOptions.frameThreshold = vividmatch::kDefaultFrameThreshold;
+        m_compareOptions.signatureThreshold = 0.90;
+        m_compareOptions.workers = vividmatch::kDefaultBatchWorkers;
+        m_compareOptions.samplesPerSecond = 0.5;
+        m_compareOptions.audioEnabled = false;
+    }
+}
+
+void VideoBatchPage::saveCompareOptions()
+{
+    QSettings settings;
+    settings.setValue(QStringLiteral("batchVideo/method"), m_compareOptions.method);
+    settings.setValue(QStringLiteral("batchVideo/frameThreshold"),
+                      m_compareOptions.frameThreshold);
+    settings.setValue(QStringLiteral("batchVideo/signatureThreshold"),
+                      m_compareOptions.signatureThreshold);
+    settings.setValue(QStringLiteral("batchVideo/workers"),
+                      static_cast<int>(m_compareOptions.workers));
+    settings.setValue(QStringLiteral("batchVideo/samplesPerSecond"),
+                      m_compareOptions.samplesPerSecond);
+    settings.setValue(QStringLiteral("batchVideo/audioEnabled"),
+                      m_compareOptions.audioEnabled);
+    settings.setValue(QStringLiteral("batchVideo/lowPriority"), m_compareOptions.lowPriority);
+    settings.setValue(QStringLiteral("batchVideo/minimizeToTray"), m_minimizeToTray);
+}
+
 void VideoBatchPage::editKeepPolicy()
 {
     KeepPolicyDialog dialog(m_keepRules, false, m_keepAll, this);
@@ -1551,6 +1693,17 @@ QVector<QTreeWidgetItem*> VideoBatchPage::checkedItems() const
     QVector<QTreeWidgetItem*> items;
     for (QTreeWidgetItem* item : allRowItems()) {
         if (item->checkState(CheckColumn) == Qt::Checked) {
+            items.append(item);
+        }
+    }
+    return items;
+}
+
+QVector<QTreeWidgetItem*> VideoBatchPage::uncheckedItems() const
+{
+    QVector<QTreeWidgetItem*> items;
+    for (QTreeWidgetItem* item : allRowItems()) {
+        if (item->checkState(CheckColumn) == Qt::Unchecked) {
             items.append(item);
         }
     }
@@ -1725,9 +1878,19 @@ void VideoBatchPage::removeChecked()
     removeItems(checkedItems());
 }
 
-void VideoBatchPage::deleteCheckedFiles()
+void VideoBatchPage::deleteUncheckedFiles()
 {
-    deleteFiles(checkedItems());
+    const QVector<QTreeWidgetItem*> unchecked = uncheckedItems();
+    applog::info(QStringLiteral("Batch video: moving %1 unchecked clips to the "
+                                "Recycle Bin (requested)")
+                     .arg(unchecked.size()));
+    if (unchecked.isEmpty()) {
+        QMessageBox::information(
+            this, tr("Move unchecked to Recycle Bin"),
+            tr("All videos are checked; there is nothing unchecked to move."));
+        return;
+    }
+    deleteFiles(unchecked);
 }
 
 void VideoBatchPage::setBusy(bool busy)
@@ -1735,6 +1898,7 @@ void VideoBatchPage::setBusy(bool busy)
     m_busy = busy;
     m_clearButton->setEnabled(!busy);
     m_policyButton->setEnabled(!busy);
+    m_advancedButton->setEnabled(!busy);
     m_selectAllButton->setEnabled(!busy);
     m_invertButton->setEnabled(!busy);
     m_removeButton->setEnabled(!busy);
@@ -1767,6 +1931,14 @@ void VideoBatchPage::startCompare()
 
     // Compare the checked clips, so the checkboxes really do select what is
     // compared rather than only what would be kept.
+    QStringList uncheckedPaths;
+    for (QTreeWidgetItem* item : allRowItems()) {
+        const RowData* row = recordForItem(item);
+        if (row != nullptr && item->checkState(CheckColumn) == Qt::Unchecked) {
+            uncheckedPaths << row->path.toLower();
+        }
+    }
+    QSettings().setValue(QStringLiteral("batchVideo/uncheckedPaths"), uncheckedPaths);
     const QVector<QTreeWidgetItem*> checked = checkedItems();
     const QVector<QTreeWidgetItem*> source = checked.size() >= 2 ? checked : allRowItems();
     QStringList paths;
@@ -1794,7 +1966,7 @@ void VideoBatchPage::startCompare()
 
     // No parent: moveToThread refuses an object that already has one, and the
     // QThread::finished -> deleteLater connection owns its lifetime instead.
-    m_worker = new VideoBatchWorker(paths, m_keepRules, m_keepAll);
+    m_worker = new VideoBatchWorker(paths, m_keepRules, m_keepAll, m_compareOptions);
     m_thread = new QThread(this);
     m_worker->moveToThread(m_thread);
     connect(m_thread, &QThread::started, m_worker, &VideoBatchWorker::run);
@@ -1813,6 +1985,9 @@ void VideoBatchPage::startCompare()
     connect(m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
     connect(m_thread, &QThread::finished, m_thread, &QObject::deleteLater);
     m_thread->start();
+    if (m_minimizeToTray) {
+        comparisonnotifier::minimizeToTray();
+    }
 }
 
 void VideoBatchPage::onWorkerProgress(int done, int total, const QString& stage)
@@ -1854,6 +2029,13 @@ void VideoBatchPage::onCompareFinished(VideoBatchOutcome outcome)
                               .arg(formatutils::durationLabel(m_lastTotalMs))
                               .arg(m_lastDuplicateGroups)
                               .arg(outcome.pairsCompared));
+    comparisonnotifier::notify(
+        tr("Batch video comparison finished"),
+        tr("%1 clips, %2 duplicate groups, %3 pairs compared, %4")
+            .arg(outcome.clipCount)
+            .arg(m_lastDuplicateGroups)
+            .arg(outcome.pairsCompared)
+            .arg(formatutils::durationValue(m_lastTotalMs)));
     if (outcome.failedCount > 0) {
         QMessageBox::warning(
             this, tr("Some videos could not be read"),

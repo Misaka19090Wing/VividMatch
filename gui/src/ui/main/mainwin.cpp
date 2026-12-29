@@ -9,6 +9,10 @@
 #include <QActionGroup>
 #include <QEvent>
 #include <QFile>
+
+#include "applog.h"
+#include "comparisonnotifier.h"
+#include "settingsdialog.h"
 #include <QFont>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -39,6 +43,8 @@ MainWin::MainWin(QWidget* parent)
     , m_languageEnglishAction(nullptr)
     , m_languageChineseAction(nullptr)
     , m_homeAction(nullptr)
+    , m_settingsAction(nullptr)
+    , m_minimizeAction(nullptr)
     , m_exitAction(nullptr)
     , m_restartNoticeShowing(false)
 {
@@ -53,6 +59,7 @@ MainWin::MainWin(QWidget* parent)
     // buttons then have no text at all).
     m_homePage = createHomePage();
 
+    comparisonnotifier::setMainWindow(this);
     setupMenus();
 
     m_stack->addWidget(m_homePage);
@@ -184,6 +191,13 @@ void MainWin::setupMenus()
     m_languageChineseAction = addLanguage(LanguageManager::Language::Chinese);
 
     m_fileMenu->addSeparator();
+    m_settingsAction = m_fileMenu->addAction(QString());
+    connect(m_settingsAction, &QAction::triggered, this, &MainWin::showSettings);
+    m_minimizeAction = m_fileMenu->addAction(QString());
+    connect(m_minimizeAction, &QAction::triggered, this, []() {
+        applog::info(QStringLiteral("Minimize to tray requested"));
+        comparisonnotifier::minimizeToTray();
+    });
     m_exitAction = m_fileMenu->addAction(QString());
     m_exitAction->setShortcut(QKeySequence::Quit);
     connect(m_exitAction, &QAction::triggered, this, &QWidget::close);
@@ -247,6 +261,25 @@ void MainWin::onLanguageChanged()
     QTimer::singleShot(0, this, [this]() { showRestartNotice(); });
 }
 
+void MainWin::showSettings()
+{
+    SettingsDialog dialog(applog::isEnabled(), this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    const bool wanted = dialog.loggingEnabled();
+    if (wanted != applog::isEnabled()) {
+        QString error;
+        if (!applog::setEnabled(wanted, &error)) {
+            QMessageBox::warning(this, tr("Settings"),
+                                 tr("Could not enable logging:\n%1").arg(error));
+            return;
+        }
+        applog::info(wanted ? QStringLiteral("Logging enabled from settings")
+                            : QStringLiteral("Logging disabled from settings"));
+    }
+}
+
 void MainWin::retranslateUi()
 {
     // Called from the constructor (before every member exists) and on every
@@ -304,6 +337,12 @@ void MainWin::retranslateUi()
         m_languageChineseAction->setText(tr("Simplified Chinese"));
         m_languageChineseAction->setChecked(m_languages->preference()
                                            == LanguageManager::Language::Chinese);
+    }
+    if (m_settingsAction != nullptr) {
+        m_settingsAction->setText(tr("Settings..."));
+    }
+    if (m_minimizeAction != nullptr) {
+        m_minimizeAction->setText(tr("Minimize to tray"));
     }
     if (m_exitAction != nullptr) {
         m_exitAction->setText(tr("E&xit"));

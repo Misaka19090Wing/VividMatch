@@ -27,7 +27,11 @@
     "Follow the system (%1)": "跟随系统（%1）",
     "Language saved": "语言设置已保存",
     "The language setting has been saved.": "语言设置已保存。",
-    "Restart the application for it to take effect everywhere.": "重启软件后生效于全部界面。"
+    "Restart the application for it to take effect everywhere.": "重启软件后生效于全部界面。",
+    "Minimize to tray": "最小化到托盘",
+    "Could not enable logging:\n%1": "无法启用日志记录：\n%1",
+    "Settings": "设置",
+    "Settings...": "设置..."
   },
   "ImageComparePage": {
     "Back to mode selection": "返回功能选择",
@@ -66,7 +70,10 @@
     "Image two: %1": "图片二：%1",
     "Kept %1 blocks: mean Hamming distance %2 / 64 -> similarity %3%": "保留 %1 块：平均汉明距离 %2 / 64 → 相似度 %3%",
     "Similarity %1% vs threshold %2 -> %3": "相似度 %1%，阈值 %2 → %3",
-    "Starting image comparison (threshold %1)": "开始图片比对（阈值 %1）"
+    "Starting image comparison (threshold %1)": "开始图片比对（阈值 %1）",
+    "Different pictures - similarity %1%": "不同图片 · 相似度 %1%",
+    "Image comparison finished": "图片比对完成",
+    "The same picture - similarity %1%": "相同图片 · 相似度 %1%"
   },
   "BatchComparePage": {
     "Back to mode selection": "返回功能选择",
@@ -103,7 +110,6 @@
     "none": "无",
     "%1 images, %2 checked, sorted by: %3, selection policy: %4": "共 %1 张图片，已勾选 %2 张，排序：%3，勾选策略：%4",
     "Click: ascending / descending / unsorted\nCtrl+click: add a secondary sort field\nRight-click: show or hide columns; drag headers to reorder": "单击：升序 / 降序 / 取消排序\nCtrl+单击：添加次级排序\n右键表头：显示或隐藏列，也可拖动表头调整顺序",
-    "Images (*.png *.jpg *.jpeg *.bmp *.webp);;All files (*)": "图片 (*.png *.jpg *.jpeg *.bmp *.webp);;所有文件 (*)",
     "Select at least two images to compare.": "至少需要勾选两张图片才能比对。",
     "Check / uncheck": "勾选 / 取消勾选",
     "Remove from list": "移出列表",
@@ -130,7 +136,13 @@
     "Move %1 image files to the Recycle Bin?\n\nThe files can be restored from there.": "将 %1 张图片移入回收站？\n\n之后可以从回收站还原。",
     "These %1 files could not be moved to the Recycle Bin:\n%2": "以下 %1 个文件无法移入回收站：\n%2",
     "Move the checked files in the group to the Recycle Bin": "将分组内勾选文件移入回收站",
-    "Edit priorities...": "编辑优先级..."
+    "Edit priorities...": "编辑优先级...",
+    "Images (%1);;All files (*)": "图片 (%1);;所有文件 (*)",
+    "%1 images compared, %2 duplicate groups, %3": "已比对 %1 张图片，%2 个重复组，耗时 %3",
+    "Batch image comparison finished": "批量图片比对完成",
+    "Advanced...": "高级设置...",
+    "All images are checked; there is nothing unchecked to move.": "所有图片都已勾选，没有未勾选内容可移入回收站。",
+    "Move unchecked to Recycle Bin": "将未勾选内容移入回收站"
   },
   "VideoComparePage": {
     "Back to mode selection": "返回功能选择",
@@ -196,7 +208,8 @@
     "Video comparison failed: %1": "视频比对失败：%1",
     "off": "关",
     "on": "开",
-    "Video and audio extraction run concurrently, so per-clip times overlap.": "视频与音频提取并发进行，因此各段耗时会有重叠。"
+    "Video and audio extraction run concurrently, so per-clip times overlap.": "视频与音频提取并发进行，因此各段耗时会有重叠。",
+    "Video comparison finished": "视频比对完成"
   },
   "VideoBatchPage": {
     "Back to mode selection": "返回功能选择",
@@ -306,7 +319,16 @@
     "These %1 files could not be moved to the Recycle Bin:\n%2": "以下 %1 个文件无法移入回收站：\n%2",
     "Move the checked files in the group to the Recycle Bin": "将分组内勾选文件移入回收站",
     "Edit priorities...": "编辑优先级...",
-    "No duplicates - %1 clips": "无重复 · %1 个视频"
+    "No duplicates - %1 clips": "无重复 · %1 个视频",
+    "Batch video comparison finished": "批量视频比对完成",
+    "%1 clips, %2 duplicate groups, %3 pairs compared, %4": "%1 个视频，%2 个重复组，比对 %3 对，耗时 %4",
+    "Advanced...": "高级设置...",
+    "All videos are checked; there is nothing unchecked to move.": "所有视频都已勾选，没有未勾选内容可移入回收站。",
+    "Low-priority mode enabled": "已启用低优先级模式",
+    "Move unchecked to Recycle Bin": "将未勾选内容移入回收站",
+    "Video sampling: %1 frames/s, audio comparison %2": "视频采样：每秒 %1 帧，音频比对 %2",
+    "on": "开启",
+    "off": "关闭"
   },
   "formatutils": {
     "%1 ms": "%1 毫秒",
@@ -335,7 +357,6 @@
   "BatchCompareWorker": {
     "Batch image comparison finished: %1 images, %2 groups, %3 duplicate groups in %4": "批量图片比对完成：%1 张图片，%2 组，%3 个重复组，耗时 %4",
     "Could not fingerprint image %1: %2 (%3)": "图片 %1 指纹计算失败：%2（%3）",
-    "Could not read image %1: %2": "无法读取图片 %1：%2",
     "Duplicate group %1: %2 images, best similarity %3% - %4": "重复组 %1：%2 张图片，最高相似度 %3% - %4",
     "Fingerprint extraction finished: %1 images in %2": "指纹提取完成：%1 张图片，耗时 %2",
     "Image %1 stands alone: %2": "图片 %1 无重复：%2",
@@ -344,7 +365,13 @@
     "Per-pair detail stopped after %1 pairs; the remaining pairs are still compared.": "逐对详情在 %1 对后停止输出；其余配对仍会继续比对。",
     "Starting batch image comparison: %1 images, match threshold %2": "开始批量图片比对：%1 张图片，匹配阈值 %2",
     "different": "不同",
-    "same": "相同"
+    "same": "相同",
+    "Could not read image %1: %2 (%3)": "无法读取图片 %1：%2（%3）",
+    "Image %1/%2: %3 (GIF, %4x%5, %6 sampled frames), fingerprinted in %7": "图片 %1/%2：%3（GIF，%4x%5，采样 %6 帧），指纹耗时 %7",
+    "Pair %1-%2 (%3 vs %4): skipped (GIF is compared only with GIF)": "对 %1-%2（%3 vs %4）：跳过（GIF 只与 GIF 比对）",
+    "Fast mode enabled: signature prefilter threshold %1%": "已启用快速模式：签名预筛阈值 %1%",
+    "Fast prefilter skipped %1 of %2 pairs before full comparison": "快速预筛在完整比对前跳过了 %2 对中的 %1 对",
+    "Low-priority mode enabled": "已启用低优先级模式"
   },
   "KeepPolicyDialog": {
     "%1 - %2": "%1 - %2",
@@ -367,5 +394,44 @@
     "Resolution": "分辨率",
     "Save": "保存",
     "Smallest": "最小"
+  },
+  "BatchImageSettingsDialog": {
+    "Batch image advanced settings": "批量图片高级设置",
+    "Comparison method": "比对方法",
+    "Standard": "标准",
+    "Fast": "快速",
+    "Custom": "自定义",
+    "Match threshold": "匹配阈值",
+    "Discard worst blocks": "丢弃最差块数",
+    "Use fast signature prefilter": "启用快速签名预筛",
+    "Fast prefilter threshold": "快速预筛阈值",
+    "Run at low priority (slower, lower CPU impact)": "以低优先级运行（更慢，CPU 占用更低）",
+    "Minimize to tray when comparison starts": "开始比对时最小化到托盘",
+    "Fast mode decodes at half resolution and skips pairs whose compact signature is below the prefilter threshold, which is faster but can miss similar images. Custom lets you set all of the parameters yourself.": "快速模式以半分辨率解码，并跳过紧凑签名低于预筛阈值的图片对，速度更快，但可能漏掉相似图片；自定义可自行设置全部参数。"
+  },
+  "ComparisonNotifier": {
+    "Show VividMatch": "显示 VividMatch",
+    "Quit": "退出"
+  },
+  "SettingsDialog": {
+    "Settings": "设置",
+    "Enable logging": "启用日志记录",
+    "Log files are written to:\n%1": "日志文件写入位置：\n%1",
+    "Logging is off by default. When enabled, application and comparison events are appended to the file above. The log folder is created inside the application folder.": "日志记录默认关闭。启用后，应用程序和比对事件会追加写入上面的文件；log 文件夹会创建在软件目录内。"
+  },
+  "VideoBatchSettingsDialog": {
+    "Batch video advanced settings": "批量视频高级设置",
+    "Comparison method": "比对方法",
+    "Standard": "标准",
+    "Fast": "快速",
+    "Custom": "自定义",
+    "Frame threshold": "帧阈值",
+    "Signature threshold": "签名阈值",
+    "Worker threads": "工作线程数",
+    "Frames sampled per second": "每秒采样帧数",
+    "Compare the audio track": "比对音轨",
+    "Run at low priority (slower, lower CPU impact)": "以低优先级运行（更慢，CPU 占用更低）",
+    "Minimize to tray when comparison starts": "开始比对时最小化到托盘",
+    "Fast mode samples half as many frames, raises the signature threshold and skips the audio layer, which is faster but can miss matches. Custom lets you set all of the parameters yourself.": "快速模式以一半的频率采样、提高签名阈值并跳过音频层，速度更快，但可能漏掉匹配；自定义可自行设置全部参数。"
   }
 }

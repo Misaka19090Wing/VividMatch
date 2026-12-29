@@ -15,12 +15,26 @@ struct BatchCluster {
 Q_DECLARE_METATYPE(BatchCluster)
 Q_DECLARE_METATYPE(QVector<BatchCluster>)
 
+// Tunables for one batch run. The page owns persistence; the worker only reads
+// this snapshot, so changing settings cannot race a running comparison.
+struct BatchCompareOptions {
+    double threshold = 0.78;
+    int discardBlocks = 4;
+    bool fastMode = false;
+    double fastPrefilter = 0.80;
+    bool lowPriority = false;
+    int method = 0; // 0 standard, 1 fast, 2 custom (persisted UI choice)
+};
+
 class BatchCompareWorker : public QObject
 {
     Q_OBJECT
 
 public:
     explicit BatchCompareWorker(const QVector<QString>& paths, double threshold,
+                                QObject* parent = nullptr);
+    explicit BatchCompareWorker(const QVector<QString>& paths,
+                                const BatchCompareOptions& options,
                                 QObject* parent = nullptr);
 
 public slots:
@@ -38,7 +52,7 @@ signals:
 
 private:
     QVector<QString> m_paths;
-    double m_threshold;
+    BatchCompareOptions m_options;
 };
 
 #endif // BATCHCOMPAREWORKER_H

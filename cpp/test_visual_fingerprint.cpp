@@ -1,3 +1,4 @@
+#include "fast_fingerprint.hpp"
 #include "visual_fingerprint.hpp"
 
 #include <iostream>
@@ -9,7 +10,10 @@ namespace {
 using vividmatch::BlockComparison;
 using vividmatch::compareFingerprintBlocks;
 using vividmatch::compareFingerprints;
+using vividmatch::FastSignature;
 using vividmatch::Fingerprint;
+using vividmatch::fastSignatureSimilarity;
+using vividmatch::makeFastSignature;
 using vividmatch::makeFingerprint;
 
 cv::Mat syntheticImage(int seed, int width = 512, int height = 512) {
@@ -161,6 +165,58 @@ int main() {
                            "discarded blocks are the worst distances");
         failures += expect(nearlyEqual(detail.score, compareFingerprints(first, second)),
                            "detailed and plain comparison agree on the score");
+    }
+
+    {
+        // The batch compares images across formats; a lossy encode is expected
+        // to lower the score slightly, not change the image's identity.
+        const cv::Mat base = syntheticImage(31);
+        const Fingerprint reference = makeFingerprint(base);
+        const char* formats[] = {".png", ".jpg", ".bmp", ".tiff", ".webp"};
+        int tested = 0;
+        bool allMatch = true;
+        for (const char* format : formats) {
+            std::vector<uchar> buffer;
+            if (!cv::imencode(format, base, buffer)) {
+                continue;
+            }
+            const cv::Mat decoded = cv::imdecode(buffer, cv::IMREAD_COLOR);
+            if (decoded.empty()) {
+                allMatch = false;
+                continue;
+            }
+            const double score = compareFingerprints(reference, makeFingerprint(decoded));
+            if (score < 0.80) {
+                allMatch = false;
+                std::cerr << "cross-format " << format << " score " << score
+                          << " below 0.80\n";
+            }
+            ++tested;
+        }
+        failures += expect(tested >= 3,
+                           "at least three image formats encode for the cross-format check");
+        failures += expect(allMatch,
+                           "the same image in different formats compares as the same picture");
+    }
+
+    {
+        // Fast mode uses these folded signatures as a prefilter; a copy of the
+        // same picture must survive the prefilter even after resizing.
+        const cv::Mat image = syntheticImage(41);
+        const FastSignature signature = makeFastSignature(makeFingerprint(image));
+        failures += expect(nearlyEqual(fastSignatureSimilarity(signature, signature), 1.0),
+                           "fast signature of an identical fingerprint matches completely");
+
+        cv::Mat resized;
+        cv::resize(image, resized, cv::Size(image.cols / 2, image.rows / 2), 0, 0,
+                   cv::INTER_AREA);
+        const FastSignature small = makeFastSignature(makeFingerprint(resized));
+        const double score = fastSignatureSimilarity(signature, small);
+        if (score < 0.80) {
+            std::cerr << "fast signature resized score " << score << " below 0.80\n";
+        }
+        failures += expect(score >= 0.80,
+                           "fast signature keeps a resized copy above the prefilter");
     }
 
     if (failures == 0) {

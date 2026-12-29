@@ -131,10 +131,10 @@ bool LanguageManager::setLanguage(Language language)
     const Language previous = m_effective;
     m_preference = language;
 
-    // Stored so the choice survives a restart. On Windows QSettings writes to
-    // HKEY_CURRENT_USER; a policy that denies registry writes makes this a silent
-    // no-op (status() reports it), in which case the language still switches for
-    // this run and simply is not remembered.
+    // Stored so the choice survives a restart. QSettings points at config/ under
+    // the application folder; a read-only installation makes the write fail
+    // (status() reports it), in which case the language still switches for this
+    // run and simply is not remembered.
     QSettings settings;
     settings.beginGroup(QLatin1String(kSettingsGroup));
     settings.setValue(QLatin1String(kLanguageKey), preferenceToString(language));

@@ -476,11 +476,30 @@ inline unsigned long long nextTemporaryIndex() {
     return counter.fetch_add(1);
 }
 
+inline std::string& temporaryDirectoryOverride() {
+    static std::string directory;
+    return directory;
+}
+
+// Lets the GUI keep temporary audio WAV and ffmpeg log files inside its own
+// application folder instead of the user's temp directory.
+inline void setTemporaryDirectory(const std::string& directory) {
+    temporaryDirectoryOverride() = directory;
+}
+
 #ifdef _WIN32
 inline std::string temporaryPath(const std::string& suffix) {
-    wchar_t directory[MAX_PATH] = {0};
-    const DWORD length = GetTempPathW(MAX_PATH, directory);
-    const std::wstring base = length > 0 ? std::wstring(directory) : std::wstring(L".");
+    std::wstring base;
+    if (!temporaryDirectoryOverride().empty()) {
+        base = widen(temporaryDirectoryOverride());
+    } else {
+        wchar_t directory[MAX_PATH] = {0};
+        const DWORD length = GetTempPathW(MAX_PATH, directory);
+        base = length > 0 ? std::wstring(directory) : std::wstring(L".");
+    }
+    if (!base.empty() && base.back() != L'\\' && base.back() != L'/') {
+        base.push_back(L'\\');
+    }
     const std::wstring name = L"vividmatch_audio_" + std::to_wstring(GetCurrentProcessId())
                               + L"_" + std::to_wstring(nextTemporaryIndex())
                               + widen(suffix);
@@ -488,7 +507,15 @@ inline std::string temporaryPath(const std::string& suffix) {
 }
 #else
 inline std::string temporaryPath(const std::string& suffix) {
-    return "/tmp/vividmatch_audio_" + std::to_string(static_cast<long>(::getpid())) + "_"
+    std::string base = temporaryDirectoryOverride();
+    if (!base.empty()) {
+        if (base.back() != '/') {
+            base.push_back('/');
+        }
+    } else {
+        base = "/tmp/";
+    }
+    return base + "vividmatch_audio_" + std::to_string(static_cast<long>(::getpid())) + "_"
            + std::to_string(nextTemporaryIndex()) + suffix;
 }
 #endif
@@ -582,6 +609,12 @@ inline AudioSecondFeature analyseSecond(const std::vector<double>& samples,
 }
 
 }  // namespace detail
+
+// Lets the GUI keep temporary audio WAV and ffmpeg log files inside its own
+// application folder instead of the user's temp directory.
+inline void setTemporaryDirectory(const std::string& directory) {
+    detail::setTemporaryDirectory(directory);
+}
 
 // Decodes the audio track of a video and reduces it to one feature per second.
 // Never throws: a missing ffmpeg, a silent clip or an unreadable file all come

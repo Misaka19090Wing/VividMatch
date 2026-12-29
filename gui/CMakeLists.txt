@@ -20,21 +20,33 @@ qt_add_executable(VividMatchGui WIN32
     src/main.cpp
     src/ui/main/mainwin.cpp
     src/ui/main/mainwin.h
+    src/ui/main/applog.cpp
+    src/ui/main/applog.h
     src/ui/main/comparisonlog.cpp
     src/ui/main/comparisonlog.h
+    src/ui/main/comparisonnotifier.cpp
+    src/ui/main/comparisonnotifier.h
+    src/ui/main/imageio.h
+    src/ui/main/pathmemory.h
     src/ui/main/keeppolicy.h
     src/ui/main/keeppolicydialog.cpp
     src/ui/main/keeppolicydialog.h
+    src/ui/main/settingsdialog.cpp
+    src/ui/main/settingsdialog.h
     src/ui/main/imagecomparepage.cpp
     src/ui/main/imagecomparepage.h
     src/ui/main/batchcompareworker.cpp
     src/ui/main/batchcompareworker.h
+    src/ui/main/batchimagesettingsdialog.cpp
+    src/ui/main/batchimagesettingsdialog.h
     src/ui/main/batchcomparepage.cpp
     src/ui/main/batchcomparepage.h
     src/ui/main/videocomparepage.cpp
     src/ui/main/videocomparepage.h
     src/ui/main/videobatchpage.cpp
     src/ui/main/videobatchpage.h
+    src/ui/main/videobatchsettingsdialog.cpp
+    src/ui/main/videobatchsettingsdialog.h
     src/ui/main/languagemanager.cpp
     src/ui/main/languagemanager.h
 )

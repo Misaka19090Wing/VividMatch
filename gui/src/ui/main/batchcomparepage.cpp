@@ -1,8 +1,13 @@
 #include "batchcomparepage.h"
 
+#include "applog.h"
+#include "batchimagesettingsdialog.h"
 #include "comparisonlog.h"
+#include "comparisonnotifier.h"
 #include "formatutils.h"
+#include "imageio.h"
 #include "keeppolicydialog.h"
+#include "pathmemory.h"
 
 #include <QAction>
 #include <QApplication>
@@ -62,26 +67,32 @@ constexpr int kTreeIndentation = 6;
 constexpr int kFallbackMinColumnWidth = 24;
 // The thumbnail column stays readable even when dragged narrow.
 constexpr int kMinThumbnailColumnWidth = 72;
+// Batch rows keep only this small preview. Storing the full decoded image per
+// row was tens of gigabytes for a large photo batch; the delegate scales this
+// copy to the column width instead.
+constexpr int kMaxThumbnailSize = 64;
 
-QStringList imageWildcards()
+const QStringList& supportedImageSuffixes()
 {
-    return {
-        QStringLiteral("*.png"), QStringLiteral("*.jpg"), QStringLiteral("*.jpeg"),
-        QStringLiteral("*.bmp"), QStringLiteral("*.webp"),
-    };
-}
-
-QStringList imageExtensions()
-{
-    return {
-        QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"),
-        QStringLiteral("bmp"), QStringLiteral("webp"),
-    };
+    // QImageReader's plugin list and the OpenCV-only additions are both fixed
+    // after the application has loaded its image plugins, so cache them once.
+    static const QStringList suffixes = imageio::supportedSuffixes();
+    return suffixes;
 }
 
 bool isSupportedImageFile(const QString& path)
 {
-    return imageExtensions().contains(QFileInfo(path).suffix().toLower());
+    return supportedImageSuffixes().contains(QFileInfo(path).suffix().toLower());
+}
+
+QString imageFileFilter()
+{
+    QStringList patterns;
+    for (const QString& suffix : supportedImageSuffixes()) {
+        patterns.append(QStringLiteral("*.") + suffix);
+    }
+    return BatchComparePage::tr("Images (%1);;All files (*)")
+        .arg(patterns.join(QLatin1Char(' ')));
 }
 
 QString humanSize(qint64 bytes)
@@ -103,8 +114,12 @@ QString humanSize(qint64 bytes)
 QString fileTypeName(const QString& suffix)
 {
     const QString upper = suffix.toUpper();
-    if (upper == QStringLiteral("JPG") || upper == QStringLiteral("JPEG")) {
+    if (upper == QStringLiteral("JPG") || upper == QStringLiteral("JPEG")
+        || upper == QStringLiteral("JPE") || upper == QStringLiteral("JFIF")) {
         return QStringLiteral("JPEG");
+    }
+    if (upper == QStringLiteral("TIF") || upper == QStringLiteral("TIFF")) {
+        return QStringLiteral("TIFF");
     }
     return upper.isEmpty() ? BatchComparePage::tr("Unknown") : upper;
 }
@@ -265,6 +280,7 @@ BatchComparePage::BatchComparePage(QWidget* parent)
     , m_tree(new QTreeWidget(this))
     , m_progress(new QProgressBar(this))
     , m_policyButton(nullptr)
+    , m_advancedButton(nullptr)
     , m_search(new QLineEdit(this))
     , m_invertButton(nullptr)
     , m_removeButton(nullptr)
@@ -330,7 +346,7 @@ BatchComparePage::BatchComparePage(QWidget* parent)
     connect(m_addImagesButton, &QPushButton::released, this, &BatchComparePage::chooseImages);
     connect(m_invertButton, &QPushButton::released, this, &BatchComparePage::invertChecked);
     connect(m_removeButton, &QPushButton::released, this, &BatchComparePage::removeChecked);
-    connect(m_deleteButton, &QPushButton::released, this, &BatchComparePage::deleteCheckedFiles);
+    connect(m_deleteButton, &QPushButton::released, this, &BatchComparePage::deleteUncheckedFiles);
     connect(m_compareButton, &QPushButton::released, this, &BatchComparePage::startCompare);
 
     QHBoxLayout* controls = new QHBoxLayout;
@@ -350,6 +366,11 @@ BatchComparePage::BatchComparePage(QWidget* parent)
     connect(m_policyButton, &QPushButton::released, this,
             &BatchComparePage::editKeepPolicy);
     controls->addWidget(m_policyButton);
+    m_advancedButton = new QPushButton(this);
+    m_advancedButton->setObjectName(QStringLiteral("secondaryButton"));
+    connect(m_advancedButton, &QPushButton::released, this,
+            &BatchComparePage::editCompareOptions);
+    controls->addWidget(m_advancedButton);
     root->addLayout(controls);
 
     QSettings settings;
@@ -357,7 +378,12 @@ BatchComparePage::BatchComparePage(QWidget* parent)
                                       .toStringList(),
                                   true);
     m_keepAll = settings.value(QStringLiteral("batchImage/keepAll"), false).toBool();
+    for (const QString& path :
+         settings.value(QStringLiteral("batchImage/uncheckedPaths")).toStringList()) {
+        m_uncheckedMemory.insert(path.toLower());
+    }
     updatePolicyButton();
+    loadCompareOptions();
 
     QHBoxLayout* searchRow = new QHBoxLayout;
     m_searchLabel = new QLabel(this);
@@ -454,10 +480,11 @@ void BatchComparePage::retranslate()
     m_addImagesButton->setText(tr("Choose images"));
     m_invertButton->setText(tr("Invert"));
     m_removeButton->setText(tr("Remove checked"));
-    m_deleteButton->setText(tr("Move to Recycle Bin"));
+    m_deleteButton->setText(tr("Move unchecked to Recycle Bin"));
     m_compareButton->setText(tr("Start comparison"));
     m_policyLabel->setText(tr("Selection policy"));
     m_policyButton->setText(tr("Edit priorities..."));
+    m_advancedButton->setText(tr("Advanced..."));
     updatePolicyButton();
     m_searchLabel->setText(tr("Locate"));
     m_search->setPlaceholderText(tr("Ctrl+F to search name or path"));
@@ -496,16 +523,23 @@ void BatchComparePage::retranslate()
 
 void BatchComparePage::chooseFolder()
 {
-    const QString folder = QFileDialog::getExistingDirectory(this, tr("Choose an image folder"));
+    const QString folder = QFileDialog::getExistingDirectory(
+        this, tr("Choose an image folder"),
+        pathmemory::startFolder(QStringLiteral("batchImageFolder"),
+                                pathmemory::imagesDirectory()));
     if (folder.isEmpty()) {
         return;
     }
+    pathmemory::remember(QStringLiteral("batchImageFolder"), folder);
 
     QApplication::setOverrideCursor(Qt::WaitCursor);
     QStringList paths;
-    QDirIterator iterator(folder, imageWildcards(), QDir::Files, QDirIterator::Subdirectories);
+    QDirIterator iterator(folder, QDir::Files, QDirIterator::Subdirectories);
     while (iterator.hasNext()) {
-        paths.append(iterator.next());
+        const QString path = iterator.next();
+        if (isSupportedImageFile(path)) {
+            paths.append(path);
+        }
     }
     addImagePaths(paths);
     QApplication::restoreOverrideCursor();
@@ -514,8 +548,13 @@ void BatchComparePage::chooseFolder()
 void BatchComparePage::chooseImages()
 {
     const QStringList paths = QFileDialog::getOpenFileNames(
-        this, tr("Choose images"), QString(),
-        tr("Images (*.png *.jpg *.jpeg *.bmp *.webp);;All files (*)"));
+        this, tr("Choose images"),
+        pathmemory::startFile(QStringLiteral("batchImageFiles"),
+                              pathmemory::imagesDirectory()),
+        imageFileFilter());
+    if (!paths.isEmpty()) {
+        pathmemory::remember(QStringLiteral("batchImageFiles"), paths.first());
+    }
     addImagePaths(paths);
 }
 
@@ -535,9 +574,19 @@ void BatchComparePage::removeChecked()
     removeItems(checkedItems());
 }
 
-void BatchComparePage::deleteCheckedFiles()
+void BatchComparePage::deleteUncheckedFiles()
 {
-    deleteFiles(checkedItems());
+    const QVector<QTreeWidgetItem*> unchecked = uncheckedItems();
+    applog::info(QStringLiteral("Batch image: moving %1 unchecked images to the "
+                                "Recycle Bin (requested)")
+                     .arg(unchecked.size()));
+    if (unchecked.isEmpty()) {
+        QMessageBox::information(
+            this, tr("Move unchecked to Recycle Bin"),
+            tr("All images are checked; there is nothing unchecked to move."));
+        return;
+    }
+    deleteFiles(unchecked);
 }
 
 void BatchComparePage::startCompare()
@@ -558,6 +607,14 @@ void BatchComparePage::startCompare()
 
     m_compareRecordIds.clear();
     QVector<QString> paths;
+    QStringList uncheckedPaths;
+    for (QTreeWidgetItem* item : allChildItems()) {
+        const RowData* row = recordForItem(item);
+        if (row != nullptr && item->checkState(CheckColumn) == Qt::Unchecked) {
+            uncheckedPaths << row->path.toLower();
+        }
+    }
+    QSettings().setValue(QStringLiteral("batchImage/uncheckedPaths"), uncheckedPaths);
     for (QTreeWidgetItem* item : checked) {
         const int id = item->data(CheckColumn, kRecordIdRole).toInt();
         if (m_records.contains(id)) {
@@ -576,12 +633,13 @@ void BatchComparePage::startCompare()
     m_deleteButton->setEnabled(false);
     m_search->setEnabled(false);
     m_policyButton->setEnabled(false);
+    m_advancedButton->setEnabled(false);
 
     m_log->clear();
     m_log->info(tr("Keep policy: %1")
                     .arg(keepPrioritySummary(m_keepRules, m_keepAll)));
 
-    m_worker = new BatchCompareWorker(paths, 0.78);
+    m_worker = new BatchCompareWorker(paths, m_compareOptions);
     m_thread = new QThread(this);
     m_worker->moveToThread(m_thread);
     connect(m_thread, &QThread::started, m_worker, &BatchCompareWorker::run);
@@ -604,6 +662,9 @@ void BatchComparePage::startCompare()
     m_progress->setValue(0);
     m_progress->setFormat(tr("Comparing..."));
     m_thread->start();
+    if (m_minimizeToTray) {
+        comparisonnotifier::minimizeToTray();
+    }
 }
 
 void BatchComparePage::onWorkerLog(int level, const QString& message)
@@ -613,6 +674,14 @@ void BatchComparePage::onWorkerLog(int level, const QString& message)
 
 void BatchComparePage::compareFinished(QVector<BatchCluster> clusters, qint64 elapsedMs)
 {
+    int compared = 0;
+    int duplicateGroups = 0;
+    for (const BatchCluster& cluster : clusters) {
+        compared += cluster.rows.size();
+        if (cluster.duplicate) {
+            ++duplicateGroups;
+        }
+    }
     rebuildGroupedTree(std::move(clusters));
     m_compareRecordIds.clear();
     m_hasCompared = true;
@@ -624,6 +693,12 @@ void BatchComparePage::compareFinished(QVector<BatchCluster> clusters, qint64 el
     m_progress->setFormat(tr("Comparison finished - %1 images - %2")
                               .arg(m_records.size())
                               .arg(formatutils::durationLabel(elapsedMs)));
+    comparisonnotifier::notify(
+        tr("Batch image comparison finished"),
+        tr("%1 images compared, %2 duplicate groups, %3")
+            .arg(compared)
+            .arg(duplicateGroups)
+            .arg(formatutils::durationValue(elapsedMs)));
 }
 
 void BatchComparePage::compareFailed(const QString& message)
@@ -651,6 +726,7 @@ void BatchComparePage::onCompareThreadFinished()
     m_compareButton->setEnabled(true);
     m_search->setEnabled(true);
     m_policyButton->setEnabled(true);
+    m_advancedButton->setEnabled(true);
     updateStatus();
 }
 
@@ -736,6 +812,9 @@ void BatchComparePage::addImagePaths(const QStringList& paths)
     }
 
     if (added > 0) {
+        applog::info(QStringLiteral("Batch image: added %1 images, %2 in list")
+                         .arg(added)
+                         .arg(m_records.size()));
         m_progress->setRange(0, 1);
         m_progress->setValue(0);
         m_progress->setFormat(tr("Added %1, waiting to compare").arg(added));
@@ -758,14 +837,13 @@ bool BatchComparePage::addImagePath(const QString& path, int& recordId)
     if (canonical.isEmpty()) {
         return false;
     }
-    for (const RowData& row : m_records) {
-        if (QString::compare(row.path, canonical, Qt::CaseInsensitive) == 0) {
-            return false;
-        }
+    const QString pathKey = canonical.toLower();
+    if (m_canonicalPaths.contains(pathKey)) {
+        return false;
     }
 
-    const QImage image(path);
-    if (image.isNull()) {
+    QImage image;
+    if (!imageio::readImage(path, image)) {
         return false;
     }
 
@@ -783,10 +861,16 @@ bool BatchComparePage::addImagePath(const QString& path, int& recordId)
     row.width = image.width();
     row.height = image.height();
     row.depth = image.depth();
-    row.thumbnail = image;
+    QImage thumbnail = image;
+    if (thumbnail.width() > kMaxThumbnailSize || thumbnail.height() > kMaxThumbnailSize) {
+        thumbnail = thumbnail.scaled(kMaxThumbnailSize, kMaxThumbnailSize,
+                                     Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+    row.thumbnail = thumbnail.convertToFormat(QImage::Format_RGB888);
 
     recordId = row.id;
     m_records.insert(recordId, row);
+    m_canonicalPaths.insert(pathKey);
     return true;
 }
 
@@ -849,7 +933,9 @@ QTreeWidgetItem* BatchComparePage::ensureAddGroup()
 void BatchComparePage::addRecordToDisplay(int recordId)
 {
     QTreeWidgetItem* group = ensureAddGroup();
-    group->addChild(createChildItem(recordId, true));
+    const RowData& row = m_records.value(recordId);
+    group->addChild(createChildItem(recordId,
+                                    !m_uncheckedMemory.contains(row.path.toLower())));
     sortGroupChildren(group);
 }
 
@@ -956,6 +1042,17 @@ QVector<QTreeWidgetItem*> BatchComparePage::checkedItems() const
     return items;
 }
 
+QVector<QTreeWidgetItem*> BatchComparePage::uncheckedItems() const
+{
+    QVector<QTreeWidgetItem*> items;
+    for (QTreeWidgetItem* item : allChildItems()) {
+        if (item->checkState(CheckColumn) == Qt::Unchecked) {
+            items.append(item);
+        }
+    }
+    return items;
+}
+
 QVector<QTreeWidgetItem*> BatchComparePage::selectedChildItems() const
 {
     QVector<QTreeWidgetItem*> items;
@@ -989,6 +1086,10 @@ void BatchComparePage::removeItems(const QVector<QTreeWidgetItem*>& items)
     for (QTreeWidgetItem* item : items) {
         const int id = item->data(CheckColumn, kRecordIdRole).toInt();
         if (id > 0) {
+            const auto record = m_records.constFind(id);
+            if (record != m_records.constEnd()) {
+                m_canonicalPaths.remove(record.value().path.toLower());
+            }
             m_records.remove(id);
         }
         delete item;
@@ -1087,6 +1188,73 @@ bool BatchComparePage::betterByRules(const RowData& left, const RowData& right) 
                                                        : leftValue < rightValue;
     }
     return false;
+}
+
+void BatchComparePage::editCompareOptions()
+{
+    BatchImageSettingsDialog dialog(m_compareOptions, m_minimizeToTray, this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    m_compareOptions = dialog.options();
+    m_minimizeToTray = dialog.minimizeToTray();
+    saveCompareOptions();
+    applog::info(QStringLiteral("Batch image options changed: method=%1 threshold=%2 "
+                                "discard=%3 fast=%4 prefilter=%5 lowPriority=%6 "
+                                "minimizeToTray=%7")
+                     .arg(m_compareOptions.method)
+                     .arg(m_compareOptions.threshold)
+                     .arg(m_compareOptions.discardBlocks)
+                     .arg(m_compareOptions.fastMode)
+                     .arg(m_compareOptions.fastPrefilter)
+                     .arg(m_compareOptions.lowPriority)
+                     .arg(m_minimizeToTray));
+}
+
+void BatchComparePage::loadCompareOptions()
+{
+    QSettings settings;
+    m_compareOptions.method =
+        qBound(0, settings.value(QStringLiteral("batchImage/method"), 0).toInt(), 2);
+    m_compareOptions.threshold =
+        qBound(0.50, settings.value(QStringLiteral("batchImage/threshold"), 0.78).toDouble(),
+               0.99);
+    m_compareOptions.discardBlocks =
+        qBound(0, settings.value(QStringLiteral("batchImage/discardBlocks"), 4).toInt(), 15);
+    m_compareOptions.fastMode =
+        settings.value(QStringLiteral("batchImage/fastMode"), false).toBool();
+    m_compareOptions.fastPrefilter =
+        qBound(0.50,
+               settings.value(QStringLiteral("batchImage/fastPrefilter"), 0.80).toDouble(),
+               0.99);
+    m_compareOptions.lowPriority =
+        settings.value(QStringLiteral("batchImage/lowPriority"), false).toBool();
+    m_minimizeToTray =
+        settings.value(QStringLiteral("batchImage/minimizeToTray"), false).toBool();
+
+    if (m_compareOptions.method == 0) {
+        m_compareOptions.discardBlocks = 4;
+        m_compareOptions.fastMode = false;
+        m_compareOptions.fastPrefilter = 0.80;
+    } else if (m_compareOptions.method == 1) {
+        m_compareOptions.discardBlocks = 4;
+        m_compareOptions.fastMode = true;
+        m_compareOptions.fastPrefilter = 0.80;
+    }
+}
+
+void BatchComparePage::saveCompareOptions()
+{
+    QSettings settings;
+    settings.setValue(QStringLiteral("batchImage/method"), m_compareOptions.method);
+    settings.setValue(QStringLiteral("batchImage/threshold"), m_compareOptions.threshold);
+    settings.setValue(QStringLiteral("batchImage/discardBlocks"),
+                      m_compareOptions.discardBlocks);
+    settings.setValue(QStringLiteral("batchImage/fastMode"), m_compareOptions.fastMode);
+    settings.setValue(QStringLiteral("batchImage/fastPrefilter"),
+                      m_compareOptions.fastPrefilter);
+    settings.setValue(QStringLiteral("batchImage/lowPriority"), m_compareOptions.lowPriority);
+    settings.setValue(QStringLiteral("batchImage/minimizeToTray"), m_minimizeToTray);
 }
 
 void BatchComparePage::editKeepPolicy()
@@ -1698,10 +1866,12 @@ void BatchComparePage::dropEvent(QDropEvent* event)
             }
             const QString path = url.toLocalFile();
             if (QFileInfo(path).isDir()) {
-                QDirIterator iterator(path, imageWildcards(), QDir::Files,
-                                      QDirIterator::Subdirectories);
+                QDirIterator iterator(path, QDir::Files, QDirIterator::Subdirectories);
                 while (iterator.hasNext()) {
-                    paths.append(iterator.next());
+                    const QString candidate = iterator.next();
+                    if (isSupportedImageFile(candidate)) {
+                        paths.append(candidate);
+                    }
                 }
             } else if (isSupportedImageFile(path)) {
                 paths.append(path);

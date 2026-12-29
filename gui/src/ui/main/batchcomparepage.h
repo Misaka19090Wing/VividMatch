@@ -6,6 +6,7 @@
 #include <QImage>
 #include <QPixmap>
 #include <QPointer>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -104,8 +105,9 @@ private slots:
     void chooseImages();
     void invertChecked();
     void removeChecked();
-    void deleteCheckedFiles();
+    void deleteUncheckedFiles();
     void startCompare();
+    void editCompareOptions();
     void onWorkerLog(int level, const QString& message);
     void compareFinished(QVector<BatchCluster> clusters, qint64 elapsedMs);
     void compareFailed(const QString& message);
@@ -149,6 +151,7 @@ private:
     void setAllGroupsExpanded(bool expanded);
     void keepOnlyBest(QTreeWidgetItem* group);
     QVector<QTreeWidgetItem*> checkedItems() const;
+    QVector<QTreeWidgetItem*> uncheckedItems() const;
     QVector<QTreeWidgetItem*> selectedChildItems() const;
     QVector<QTreeWidgetItem*> contextTargetItems(QTreeWidgetItem* clicked) const;
     void removeItems(const QVector<QTreeWidgetItem*>& items);
@@ -159,6 +162,8 @@ private:
     bool betterByRules(const RowData& left, const RowData& right) const;
     void editKeepPolicy();
     void updatePolicyButton();
+    void loadCompareOptions();
+    void saveCompareOptions();
     void applyPolicyToChecks();
     const RowData* recordForItem(const QTreeWidgetItem* item) const;
     RowData* recordForItem(QTreeWidgetItem* item);
@@ -179,6 +184,7 @@ private:
     QTreeWidget* m_tree;
     QProgressBar* m_progress;
     QPushButton* m_policyButton;
+    QPushButton* m_advancedButton;
     QLineEdit* m_search;
     QPushButton* m_invertButton;
     QPushButton* m_removeButton;
@@ -196,10 +202,16 @@ private:
     QLabel* m_searchLabel;
 
     QHash<int, RowData> m_records;
+    QSet<QString> m_canonicalPaths;
+    // Paths the user left unchecked when a comparison started. Re-adding the
+    // same files later restores that selection; new files stay checked.
+    QSet<QString> m_uncheckedMemory;
     QVector<int> m_compareRecordIds;
     QVector<SortRule> m_sortRules;
     QVector<KeepRule> m_keepRules;
     bool m_keepAll = false;
+    BatchCompareOptions m_compareOptions;
+    bool m_minimizeToTray = false;
     QStringList m_baseHeaders;
     QPointer<QThread> m_thread;
     BatchCompareWorker* m_worker;

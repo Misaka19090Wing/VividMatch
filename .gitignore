@@ -16,3 +16,6 @@ guibuild/
 demo/
 aqtinstall.log
 dist/
+cpp/temp/
+vb_*.mp4
+cpp/vm_test_*.mp4

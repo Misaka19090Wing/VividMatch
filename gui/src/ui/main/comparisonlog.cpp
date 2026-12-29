@@ -1,5 +1,7 @@
 #include "comparisonlog.h"
 
+#include "applog.h"
+
 #include <QCheckBox>
 #include <QClipboard>
 #include <QDir>
@@ -201,6 +203,27 @@ void ComparisonLogWidget::appendEntry(ComparisonLogLevel level, const QString& m
     entry.message = message;
     m_entries.append(entry);
 
+    QString levelName;
+    switch (level) {
+    case ComparisonLogLevel::Success:
+        levelName = QStringLiteral("OK");
+        break;
+    case ComparisonLogLevel::Warning:
+        levelName = QStringLiteral("WARN");
+        break;
+    case ComparisonLogLevel::Error:
+        levelName = QStringLiteral("ERROR");
+        break;
+    case ComparisonLogLevel::Detail:
+        levelName = QStringLiteral("DETAIL");
+        break;
+    case ComparisonLogLevel::Info:
+    default:
+        levelName = QStringLiteral("INFO");
+        break;
+    }
+    applog::write(levelName, message);
+
     if (m_entries.size() > kMaxEntries) {
         const int drop = static_cast<int>(m_entries.size()) - kMaxEntries;
         m_entries.remove(0, drop);
@@ -339,8 +362,9 @@ void ComparisonLogWidget::copyToClipboard()
 
 void ComparisonLogWidget::saveToFile()
 {
+    QDir().mkpath(applog::directory());
     const QString suggested =
-        QDir(QDir::homePath()).filePath(QStringLiteral("vividmatch-comparison-log.txt"));
+        QDir(applog::directory()).filePath(QStringLiteral("vividmatch-comparison-log.txt"));
     const QString path = QFileDialog::getSaveFileName(
         this, tr("Save comparison log"), suggested,
         tr("Text files (*.txt);;All files (*)"));

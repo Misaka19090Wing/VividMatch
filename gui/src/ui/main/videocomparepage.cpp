@@ -1,7 +1,9 @@
 #include "videocomparepage.h"
 
 #include "comparisonlog.h"
+#include "comparisonnotifier.h"
 #include "formatutils.h"
+#include "pathmemory.h"
 #include "parallel_extract.hpp"
 
 #include <opencv2/imgproc.hpp>
@@ -577,12 +579,16 @@ void VideoComparePage::chooseSecondVideo() { chooseVideo(1); }
 
 void VideoComparePage::chooseVideo(int slot)
 {
+    const QString key = slot == 0 ? QStringLiteral("videoFirst")
+                                  : QStringLiteral("videoSecond");
     const QString path = QFileDialog::getOpenFileName(
-        this, tr("Choose a video"), QString(),
+        this, tr("Choose a video"),
+        pathmemory::startFile(key, pathmemory::videosDirectory()),
         tr("Videos (*.mp4 *.mov *.mkv *.avi *.webm *.m4v);;All files (*)"));
     if (path.isEmpty()) {
         return;
     }
+    pathmemory::remember(key, path);
     setVideoPath(slot, path);
 }
 
@@ -709,6 +715,8 @@ void VideoComparePage::onCompareFinished(vividmatch::VideoComparison comparison,
                                         qint64 extractionMs)
 {
     showResult(comparison, extractionMs);
+    comparisonnotifier::notify(tr("Video comparison finished"),
+                               verdictLabel(comparison.verdict));
 }
 
 void VideoComparePage::onCompareFailed(const QString& message)

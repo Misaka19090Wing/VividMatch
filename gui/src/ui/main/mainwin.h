@@ -37,6 +37,7 @@ private slots:
     // Reacts to a language switch: rewrites the window's own text, then tells the
     // user that a restart applies the change everywhere.
     void onLanguageChanged();
+    void showSettings();
 
 private:
     // One comparison mode, as offered both in the File menu and on the home page.
@@ -88,6 +89,8 @@ private:
     QAction* m_languageEnglishAction;
     QAction* m_languageChineseAction;
     QAction* m_homeAction;
+    QAction* m_settingsAction;
+    QAction* m_minimizeAction;
     QAction* m_exitAction;
     // The restart notice is shown once per switch; a second switch while it is up
     // must not stack another copy.

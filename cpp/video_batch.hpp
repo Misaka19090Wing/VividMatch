@@ -52,6 +52,15 @@ inline constexpr double kDefaultSignatureThreshold = 0.85;
 // may spawn an ffmpeg process for audio, so this is deliberately modest.
 inline constexpr unsigned kDefaultBatchWorkers = 4;
 
+// Applied by every worker thread when low-priority comparison is requested.
+// The comparison is intentionally allowed to take longer while it yields to
+// foreground work.
+inline void lowerCurrentThreadPriority() {
+#ifdef _WIN32
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+#endif
+}
+
 // Compact per-clip summary: 128 bytes, independent of clip length.
 struct VideoSignature {
     std::array<std::uint64_t, kBlockCount> blocks{};
@@ -266,7 +275,10 @@ inline VideoBatchResult compareVideoBatch(
     double signatureThreshold = kDefaultSignatureThreshold,
     unsigned workers = kDefaultBatchWorkers,
     const VideoRanking& ranking = VideoRanking(),
-    const std::function<void(int, int, const std::string&)>& progress = {});
+    const std::function<void(int, int, const std::string&)>& progress = {},
+    double samplesPerSecond = kDefaultSamplesPerSecond,
+    bool compareAudio = true,
+    bool lowPriority = false);
 
 // --- implementation --------------------------------------------------------
 
@@ -276,7 +288,10 @@ inline VideoBatchResult compareVideoBatch(
     double signatureThreshold,
     unsigned workers,
     const VideoRanking& ranking,
-    const std::function<void(int, int, const std::string&)>& progress) {
+    const std::function<void(int, int, const std::string&)>& progress,
+    double samplesPerSecond,
+    bool compareAudio,
+    bool lowPriority) {
     VideoBatchResult result;
     result.items.resize(paths.size());
     result.signatureRejects.assign(paths.size(), 0);
@@ -305,6 +320,9 @@ inline VideoBatchResult compareVideoBatch(
         pool.reserve(threadCount);
         for (unsigned t = 0; t < threadCount; ++t) {
             pool.emplace_back([&]() {
+                if (lowPriority) {
+                    lowerCurrentThreadPriority();
+                }
                 for (;;) {
                     const std::size_t i = next.fetch_add(1);
                     if (i >= paths.size()) {
@@ -312,7 +330,7 @@ inline VideoBatchResult compareVideoBatch(
                     }
                     VideoBatchItem& item = result.items[i];
                     try {
-                        item.fingerprint = fingerprintVideo(paths[i]);
+                        item.fingerprint = fingerprintVideo(paths[i], samplesPerSecond);
                         item.signature = makeVideoSignature(item.fingerprint);
                         item.ok = !item.fingerprint.frames.empty();
                         if (!item.ok) {
@@ -323,6 +341,9 @@ inline VideoBatchResult compareVideoBatch(
                         item.error = error.what();
                     }
                     notify(done.fetch_add(1) + 1, itemCount, "extracting");
+                    if (lowPriority) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    }
                 }
             });
         }
@@ -383,6 +404,9 @@ inline VideoBatchResult compareVideoBatch(
         pool.reserve(edgeWorkers);
         for (unsigned t = 0; t < edgeWorkers; ++t) {
             pool.emplace_back([&]() {
+                if (lowPriority) {
+                    lowerCurrentThreadPriority();
+                }
                 for (;;) {
                     const std::size_t index = next.fetch_add(1);
                     if (index >= edges.size()) {
@@ -396,6 +420,9 @@ inline VideoBatchResult compareVideoBatch(
                     edge.compared = true;
                     notify(itemCount + done.fetch_add(1) + 1,
                            itemCount + static_cast<int>(edges.size()), "comparing");
+                    if (lowPriority) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    }
                 }
             });
         }
@@ -410,58 +437,68 @@ inline VideoBatchResult compareVideoBatch(
     result.pairsCompared = static_cast<int>(edges.size());
 
     // --- 3. audio, only where it can change the answer ---------------------
-    // A re-cut keeps the picture and swaps the soundtrack, and a re-timed copy
-    // matches sparsely but across the whole clip; both need the audio layer. A
-    // shared opening does not, and is exactly the case that must not be rescued
-    // by it, so it is not extracted for.
-    std::vector<int> audioWanted;
-    std::vector<bool> audioNeeded(paths.size(), false);
-    for (const Edge& edge : edges) {
-        if (!edge.compared || !batchWantsAudio(edge.comparison)) {
-            continue;
-        }
-        for (const int index : {edge.left, edge.right}) {
-            if (!audioNeeded[static_cast<std::size_t>(index)]) {
-                audioNeeded[static_cast<std::size_t>(index)] = true;
-                audioWanted.push_back(index);
-            }
-        }
-    }
-    if (!audioWanted.empty()) {
-        notify(itemCount + static_cast<int>(edges.size()),
-               itemCount + static_cast<int>(edges.size()), "audio");
-        std::atomic<std::size_t> next{0};
-        std::vector<std::thread> pool;
-        const unsigned audioWorkers =
-            std::max(1u, std::min<unsigned>(threadCount, static_cast<unsigned>(audioWanted.size())));
-        pool.reserve(audioWorkers);
-        for (unsigned t = 0; t < audioWorkers; ++t) {
-            pool.emplace_back([&]() {
-                for (;;) {
-                    const std::size_t index = next.fetch_add(1);
-                    if (index >= audioWanted.size()) {
-                        return;
-                    }
-                    VideoBatchItem& item = result.items[static_cast<std::size_t>(audioWanted[index])];
-                    item.fingerprint.audio = fingerprintAudio(item.path);
-                }
-            });
-        }
-        for (std::thread& thread : pool) {
-            thread.join();
-        }
-
-        // Re-judge those edges now that the soundtrack is known.
-        for (Edge& edge : edges) {
+    // Fast mode skips this layer entirely. The remaining text keeps the original
+    // explanation of when audio can change the answer.
+    if (compareAudio) {
+        // A re-cut keeps the picture and swaps the soundtrack, and a re-timed copy
+        // matches sparsely but across the whole clip; both need the audio layer. A
+        // shared opening does not, and is exactly the case that must not be rescued
+        // by it, so it is not extracted for.
+        std::vector<int> audioWanted;
+        std::vector<bool> audioNeeded(paths.size(), false);
+        for (const Edge& edge : edges) {
             if (!edge.compared || !batchWantsAudio(edge.comparison)) {
                 continue;
             }
-            const VideoFingerprint& left =
-                result.items[static_cast<std::size_t>(edge.left)].fingerprint;
-            const VideoFingerprint& right =
-                result.items[static_cast<std::size_t>(edge.right)].fingerprint;
-            edge.comparison = compareVideoFingerprints(left, right, frameThreshold);
-            edge.audioRejudged = true;
+            for (const int index : {edge.left, edge.right}) {
+                if (!audioNeeded[static_cast<std::size_t>(index)]) {
+                    audioNeeded[static_cast<std::size_t>(index)] = true;
+                    audioWanted.push_back(index);
+                }
+            }
+        }
+        if (!audioWanted.empty()) {
+            notify(itemCount + static_cast<int>(edges.size()),
+                   itemCount + static_cast<int>(edges.size()), "audio");
+            std::atomic<std::size_t> next{0};
+            std::vector<std::thread> pool;
+            const unsigned audioWorkers =
+                std::max(1u, std::min<unsigned>(threadCount, static_cast<unsigned>(audioWanted.size())));
+            pool.reserve(audioWorkers);
+            for (unsigned t = 0; t < audioWorkers; ++t) {
+                pool.emplace_back([&]() {
+                    if (lowPriority) {
+                        lowerCurrentThreadPriority();
+                    }
+                    for (;;) {
+                        const std::size_t index = next.fetch_add(1);
+                        if (index >= audioWanted.size()) {
+                            return;
+                        }
+                        VideoBatchItem& item = result.items[static_cast<std::size_t>(audioWanted[index])];
+                        item.fingerprint.audio = fingerprintAudio(item.path);
+                        if (lowPriority) {
+                            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                        }
+                    }
+                });
+            }
+            for (std::thread& thread : pool) {
+                thread.join();
+            }
+
+            // Re-judge those edges now that the soundtrack is known.
+            for (Edge& edge : edges) {
+                if (!edge.compared || !batchWantsAudio(edge.comparison)) {
+                    continue;
+                }
+                const VideoFingerprint& left =
+                    result.items[static_cast<std::size_t>(edge.left)].fingerprint;
+                const VideoFingerprint& right =
+                    result.items[static_cast<std::size_t>(edge.right)].fingerprint;
+                edge.comparison = compareVideoFingerprints(left, right, frameThreshold);
+                edge.audioRejudged = true;
+            }
         }
     }
 

@@ -1,7 +1,9 @@
 #include "imagecomparepage.h"
 
 #include "comparisonlog.h"
+#include "comparisonnotifier.h"
 #include "formatutils.h"
+#include "pathmemory.h"
 
 #include <opencv2/imgcodecs.hpp>
 
@@ -300,12 +302,16 @@ void ImageComparePage::chooseSecondImage()
 
 void ImageComparePage::chooseImage(int slot)
 {
+    const QString key = slot == 0 ? QStringLiteral("imageFirst")
+                                  : QStringLiteral("imageSecond");
     const QString path = QFileDialog::getOpenFileName(
-        this, tr("Choose an image"), QString(),
+        this, tr("Choose an image"),
+        pathmemory::startFile(key, pathmemory::imagesDirectory()),
         tr("Images (*.png *.jpg *.jpeg *.bmp *.webp);;All files (*)"));
     if (path.isEmpty()) {
         return;
     }
+    pathmemory::remember(key, path);
     setImagePath(slot, path);
 }
 
@@ -448,6 +454,12 @@ void ImageComparePage::compareSelectedImages()
 
         setResult(blocks.score, threshold, left.width, left.height, right.width,
                   right.height, timer.elapsed());
+        comparisonnotifier::notify(
+            tr("Image comparison finished"),
+            matched ? tr("The same picture - similarity %1%")
+                          .arg(blocks.score * 100.0, 0, 'f', 2)
+                    : tr("Different pictures - similarity %1%")
+                          .arg(blocks.score * 100.0, 0, 'f', 2));
     } catch (const std::exception& error) {
         showError(QString::fromUtf8(error.what()));
     }

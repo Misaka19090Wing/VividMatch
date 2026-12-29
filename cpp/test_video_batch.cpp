@@ -302,6 +302,16 @@ int main(int argc, char** argv) {
             vividmatch::compareVideoBatch({high});
         expect(single.groups.size() == 1, "a single clip yields one group");
         expect(single.pairCandidates == 0, "a single clip has no pairs");
+
+        // Fast mode halves the sampling rate, skips audio and runs at low
+        // priority; obvious copies must still land together.
+        vividmatch::VideoBatchResult fast = vividmatch::compareVideoBatch(
+            paths, vividmatch::kDefaultFrameThreshold,
+            vividmatch::kDefaultSignatureThreshold, 4, vividmatch::VideoRanking(), {},
+            0.5, false, true);
+        expect(fast.failed == 0, "fast mode reads every fixture clip");
+        expect(sameGroup(fast, 0, 1) && sameGroup(fast, 0, 2),
+               "fast mode still groups the lower-resolution and identical copies");
     } catch (const std::exception& error) {
         std::cerr << "error: " << error.what() << '\n';
         return 2;

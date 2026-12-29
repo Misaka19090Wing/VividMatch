@@ -163,6 +163,50 @@ comparison mode from a function-selection page. There are four:
 
 All four are also listed in the **File** menu.
 
+### Batch image formats
+
+Batch image comparison decodes through Qt's image plugins and OpenCV, covering the
+common formats available in the local build (PNG, JPEG, BMP, WebP, TIFF, GIF, ICO,
+and others). The same picture saved in different formats lands in one duplicate
+group. GIFs are compared only with other GIFs, never with non-GIF images. Animated
+GIFs are sampled up to 12 frames and matched frame by frame in both directions,
+rather than by the first frame alone.
+
+### Large batches and advanced settings
+
+Batch image rows now keep only a 64-pixel preview, the worker no longer allocates an
+n×n similarity matrix, and progress signals are throttled; a 10,000-image batch no
+longer runs out of memory from previews or pair storage. The batch image page's
+**Advanced...** dialog offers Standard, Fast and Custom methods, plus the match
+threshold, discarded blocks, fast prefilter threshold, low-priority mode, and the
+option to minimize to the tray when a comparison starts. Fast mode decodes at half
+resolution and uses the compact signature as a prefilter. The checkbox selection stays
+in the page while the window is in the tray and the comparison continues in the
+background, and is restored when the same files are added again; the tray menu
+restores the window or exits. Completion still uses the Windows notification.
+
+The batch video page has the same **Advanced...** dialog: Standard/Fast/Custom with frame
+threshold, signature threshold, worker threads, sampling rate, audio layer, low-priority
+mode and minimize-to-tray. Fast mode halves the sampling rate, raises the signature
+threshold and skips the audio layer; background comparison and selection memory work the
+same way.
+
+### Recycle action, remembered paths and file locations
+
+The two batch modes' **Move unchecked to Recycle Bin** buttons move only rows that are
+currently unchecked; checked rows stay. Folder/image/video choosers remember the last
+chosen path; if it no longer exists they fall back to the system Pictures/Movies/home
+directory.
+
+**File → Settings...** enables logging (off by default). When enabled, application and
+comparison events are appended to `log/vividmatch.log` inside the application folder,
+and the comparison log panel is mirrored there. Every file the application creates
+automatically lives under its own folder: settings in
+`config/VividMatch/VividMatchGui.ini`, logs in `log/`, temporary audio in `temp/`; the
+comparison log's **Save...** defaults to `log/` (the dialog still allows another
+location). Settings stored by older versions in the Windows registry or profile config
+are migrated to `config/` on first start.
+
 ### Comparison log
 
 Every mode has a collapsible **Comparison log** panel at the bottom that reports the
@@ -185,8 +229,9 @@ work while it runs:
 Each line carries a millisecond timestamp and a level (`INFO` / `OK` / `WARN` /
 `ERROR` / `DETAIL`). The panel offers a **Details** filter (hiding `DETAIL` lines from
 the view while copy and save still contain the full log), auto-scroll, copy, save to
-a text file, clear, and collapse to give the table above more room. Logs are not
-persisted automatically; use **Save...** when a copy is needed.
+a text file, clear, and collapse to give the table above more room. Panel logs are not
+persisted automatically; use **Save...** when a copy is needed, or enable application
+logging in **Settings...** to append events to `log/vividmatch.log`.
 
 ### Keep priorities and the unmatched group
 
@@ -200,6 +245,16 @@ Images/videos that matched nothing are collected into one **No duplicates**
 group. They are independent files, so the keep policy leaves all of them checked.
 A video that only partly overlaps another (a possible montage) still keeps its
 own heading.
+
+### Completion notification
+
+All four modes show a Windows notification when a comparison finishes: a one-line
+verdict for the single-pair modes, or the image/video count, duplicate-group count
+and elapsed time for the batch modes. It is sent through the system tray
+(`QSystemTrayIcon`); when no tray is available the notification is skipped
+without affecting the result, and the tray icon hides itself after about 9
+seconds for an ordinary notification, staying visible while the window is
+minimized to the tray.
 
 ### Language
 
