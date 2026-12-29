@@ -262,7 +262,7 @@ gui\package_gui.bat
 
 ## 发布
 
-版本号 `0.1.0` 写在三处，改动时必须同步：`gui/CMakeLists.txt` 的
+版本号 `0.1.1` 写在三处，改动时必须同步：`gui/CMakeLists.txt` 的
 `project(... VERSION ...)`、`gui/src/ui/main/mainwin.cpp` 里的页脚文本、
 `vividmatch/__init__.py`。
 
@@ -274,10 +274,9 @@ gui\package_gui.bat
 release_publish.bat
 ```
 
-`package_gui.bat` 产出 `dist\VividMatchGui\`；0.1.0 已把它打包为
-`dist\VividMatch-0.1.0-windows-x64.zip`（压缩后 40 MB，解压后 106 MB）。随后
-`release_publish.bat` 推送 `v0.1.0` 标签并创建 GitHub Release、附上该 zip。它需要一个
-具备 `repo` 权限的 `GITHUB_TOKEN`。
+`package_gui.bat` 产出 `dist\VividMatchGui\`，再打包为
+`dist\VividMatch-0.1.1-windows-x64.zip`。随后 `release_publish.bat` 推送 `v0.1.1`
+标签并创建 GitHub Release、附上该 zip。它需要一个具备 `repo` 权限的 `GITHUB_TOKEN`。
 
 ```bash
 python tests/release/publish_release.py --dry-run

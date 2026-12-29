@@ -1,5 +1,5 @@
 @echo off
-rem Publishes the v0.1.0 release: pushes the tag, then creates the GitHub release
+rem Publishes the v0.1.1 release: pushes the tag, then creates the GitHub release
 rem with the portable zip attached.
 rem
 rem Needs a GitHub token with "repo" scope. Create one at
@@ -21,8 +21,8 @@ if "%GITHUB_TOKEN%"=="" (
     exit /b 1
 )
 
-echo [release_publish] pushing tag v0.1.0...
-git -C "%ROOT%" push origin v0.1.0
+echo [release_publish] pushing tag v0.1.1...
+git -C "%ROOT%" push origin v0.1.1
 if errorlevel 1 exit /b 1
 
 python "%ROOT%\tests\release\publish_release.py"

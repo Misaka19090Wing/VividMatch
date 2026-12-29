@@ -27,14 +27,14 @@ import urllib.error
 import urllib.request
 
 REPO = "Misaka19090Wing/VividMatch"
-TAG = "v0.1.0"
-RELEASE_NAME = "VividMatch 0.1.0"
+TAG = "v0.1.1"
+RELEASE_NAME = "VividMatch 0.1.1"
 API = "https://api.github.com"
 API_VERSION = "2022-11-28"
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 NOTES = ROOT / "dist" / "RELEASE_NOTES.md"
-ASSETS = ["VividMatch-0.1.0-windows-x64.zip"]
+ASSETS = ["VividMatch-0.1.1-windows-x64.zip"]
 
 
 def request(method: str, url: str, bearer: str, *, data: bytes | None = None,

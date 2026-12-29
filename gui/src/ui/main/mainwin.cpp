@@ -291,7 +291,7 @@ void MainWin::retranslateUi()
         m_subtitleLabel->setText(tr("Are these pictures / videos the same at different resolutions?"));
     }
     if (m_footerLabel != nullptr) {
-        m_footerLabel->setText(tr("VividMatch %1").arg(QStringLiteral("0.1.0")));
+        m_footerLabel->setText(tr("VividMatch %1").arg(QStringLiteral("0.1.1")));
     }
 
     if (m_fileMenu != nullptr) {
